@@ -3,6 +3,8 @@ import random
 import pandas as pd
 import streamlit as st
 from playwright.sync_api import sync_playwright
+import os
+os.system("playwright install chromium")
 
 st.set_page_config(page_title="Google Maps Status & Shop Checker", page_icon="📍", layout="wide")
 st.title("📍 Google Maps Status & Shop Checker")
@@ -14,6 +16,15 @@ DEFAULT_SHOP_KEYWORDS = [
     "retail", "pharmacy", "bakery", "florist", "bookstore", "outlet",
     "department", "minimart", "convenience", "hardware", "furniture",
     "jewelry", "jeweler", "cosmetics", "electronics", "clothing", "shoe"
+]
+
+LOST_REASON_OPTIONS = [
+    "",
+    "Closed Down",
+    "Duplicate",
+    "Invalid Data",
+    "Wrong Target Group",
+    "Need to Convert in sf"
 ]
 
 with st.sidebar:
@@ -110,11 +121,20 @@ if st.button("Check Status & Shop Type", type="primary", disabled=len(records_to
                 else:
                     status = "Open"
 
+                # 5. Auto-assign default Lost Reason based on findings
+                if status == "Permanently closed":
+                    lost_reason = "Closed Down"
+                elif is_shop == "No":
+                    lost_reason = "Wrong Target Group"
+                else:
+                    lost_reason = ""
+
             except Exception as e:
                 business_name = "Error"
                 category = "Error"
                 is_shop = "Error"
                 status = f"Error: {str(e)[:40]}"
+                lost_reason = "Invalid Data"
 
             results.append({
                 col_a_name: item[col_a_name],
@@ -123,6 +143,8 @@ if st.button("Check Status & Shop Type", type="primary", disabled=len(records_to
                 "Category": category,
                 "Is Shop?": is_shop,
                 "Status": status,
+                "Lost Reason": lost_reason,
+                "Duplicate id": "",
                 "URL": raw_url
             })
 
@@ -134,10 +156,35 @@ if st.button("Check Status & Shop Type", type="primary", disabled=len(records_to
 
         browser.close()
 
-    status_text.success("Completed checking all links!")
+    # Store finished results in session_state so edits persist across reruns
+    st.session_state["checked_df"] = pd.DataFrame(results)
+    table_placeholder.empty()
+    status_text.success("Completed checking all links! You can review or edit 'Lost Reason' and 'Duplicate id' below before downloading.")
 
-    df_out = pd.DataFrame(results)
-    csv_buffer = df_out.to_csv(index=False).encode("utf-8-sig")
+# Display interactive editor & download button whenever results are available
+if "checked_df" in st.session_state and not st.session_state["checked_df"].empty:
+    st.subheader("📋 Review & Edit Results")
+    st.caption("Click any cell under **Lost Reason** to choose from the picklist, or type into **Duplicate id** before exporting.")
+
+    edited_df = st.data_editor(
+        st.session_state["checked_df"],
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "Lost Reason": st.column_config.SelectboxColumn(
+                "Lost Reason",
+                help="Select the lost reason from the picklist",
+                options=LOST_REASON_OPTIONS,
+                required=False,
+            ),
+            "Duplicate id": st.column_config.TextColumn(
+                "Duplicate id",
+                help="Enter the duplicate Account ID if Lost Reason is Duplicate",
+            ),
+        },
+    )
+
+    csv_buffer = edited_df.to_csv(index=False).encode("utf-8-sig")
     st.download_button(
         label="📥 Download Results as CSV (for Google Sheets)",
         data=csv_buffer,
