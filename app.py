@@ -1,9 +1,10 @@
+import os
 import time
 import random
 import pandas as pd
 import streamlit as st
 from playwright.sync_api import sync_playwright
-import os
+
 os.system("playwright install chromium")
 
 st.set_page_config(page_title="Google Maps Status & Shop Checker", page_icon="📍", layout="wide")
@@ -124,7 +125,7 @@ if st.button("Check Status & Shop Type", type="primary", disabled=len(records_to
                 # 5. Auto-assign default Lost Reason based on findings
                 if status == "Permanently closed":
                     lost_reason = "Closed Down"
-                elif is_shop == "No":
+                elif is_shop == "Yes":
                     lost_reason = "Wrong Target Group"
                 else:
                     lost_reason = ""
