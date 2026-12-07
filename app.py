@@ -3,8 +3,6 @@ import random
 import pandas as pd
 import streamlit as st
 from playwright.sync_api import sync_playwright
-import os
-os.system("playwright install chromium")
 
 st.set_page_config(page_title="Google Maps Status & Shop Checker", page_icon="📍", layout="wide")
 st.title("📍 Google Maps Status & Shop Checker")
@@ -27,24 +25,48 @@ with st.sidebar:
     )
     shop_keywords = [k.strip().lower() for k in custom_keywords.split(",") if k.strip()]
 
-# Input options: Paste text or Upload CSV
-tab1, tab2 = st.tabs(["Paste Links", "Upload CSV"])
-urls_to_check = []
+# Input options: Upload CSV (with Col A = Account ID, Col B = Grid, Col C = URL) or Paste Links
+tab1, tab2 = st.tabs(["Upload CSV", "Paste Links"])
+records_to_check = []
+col_a_name = "Account ID"
+col_b_name = "Grid"
 
 with tab1:
-    raw_text = st.text_area("Paste Google Maps URLs (one per line):", height=180, placeholder="https://www.google.com/maps/place/...")
-    if raw_text:
-        urls_to_check = [line.strip() for line in raw_text.splitlines() if line.strip().startswith("http")]
+    uploaded_file = st.file_uploader(
+        "Upload CSV file (Col A: Account ID, Col B: Grid, Col C: Google Maps URL)",
+        type=["csv"]
+    )
+    if uploaded_file is not None:
+        df_in = pd.read_csv(uploaded_file, dtype=str).fillna("")
+        if df_in.shape[1] < 3:
+            st.error("Your CSV must have at least 3 columns: Column A (Account ID), Column B (Grid), and Column C (Google Maps URL).")
+        else:
+            col_a_name = str(df_in.columns[0]).strip() or "Account ID"
+            col_b_name = str(df_in.columns[1]).strip() or "Grid"
+            
+            for _, row in df_in.iterrows():
+                url_val = str(row.iloc[2]).strip()
+                if url_val.startswith("http"):
+                    records_to_check.append({
+                        col_a_name: str(row.iloc[0]).strip(),
+                        col_b_name: str(row.iloc[1]).strip(),
+                        "URL": url_val
+                    })
+            st.info(f"Found {len(records_to_check)} valid URLs in Column C.")
 
 with tab2:
-    uploaded_file = st.file_uploader("Upload CSV file (links in the first column)", type=["csv"])
-    if uploaded_file is not None:
-        df_in = pd.read_csv(uploaded_file)
-        first_col = df_in.iloc[:, 0].dropna().astype(str).tolist()
-        urls_to_check = [u.strip() for u in first_col if u.strip().startswith("http")]
-        st.info(f"Found {len(urls_to_check)} valid URLs in the uploaded CSV.")
+    raw_text = st.text_area("Paste Google Maps URLs (one per line):", height=180, placeholder="https://www.google.com/maps/place/...")
+    if raw_text and not records_to_check:
+        for line in raw_text.splitlines():
+            clean_url = line.strip()
+            if clean_url.startswith("http"):
+                records_to_check.append({
+                    col_a_name: "",
+                    col_b_name: "",
+                    "URL": clean_url
+                })
 
-if st.button("Check Status & Shop Type", type="primary", disabled=len(urls_to_check) == 0):
+if st.button("Check Status & Shop Type", type="primary", disabled=len(records_to_check) == 0):
     results = []
     progress_bar = st.progress(0)
     status_text = st.empty()
@@ -55,8 +77,9 @@ if st.button("Check Status & Shop Type", type="primary", disabled=len(urls_to_ch
         context = browser.new_context(locale="en-US")
         page = context.new_page()
 
-        total = len(urls_to_check)
-        for idx, raw_url in enumerate(urls_to_check):
+        total = len(records_to_check)
+        for idx, item in enumerate(records_to_check):
+            raw_url = item["URL"]
             status_text.text(f"Checking {idx + 1} of {total}: {raw_url[:65]}...")
 
             # Force English so categories and status badges render consistently
@@ -94,6 +117,8 @@ if st.button("Check Status & Shop Type", type="primary", disabled=len(urls_to_ch
                 status = f"Error: {str(e)[:40]}"
 
             results.append({
+                col_a_name: item[col_a_name],
+                col_b_name: item[col_b_name],
                 "Business Name": business_name,
                 "Category": category,
                 "Is Shop?": is_shop,
@@ -112,7 +137,7 @@ if st.button("Check Status & Shop Type", type="primary", disabled=len(urls_to_ch
     status_text.success("Completed checking all links!")
 
     df_out = pd.DataFrame(results)
-    csv_buffer = df_out.to_csv(index=False).encode("utf-8")
+    csv_buffer = df_out.to_csv(index=False).encode("utf-8-sig")
     st.download_button(
         label="📥 Download Results as CSV (for Google Sheets)",
         data=csv_buffer,
