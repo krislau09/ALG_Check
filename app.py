@@ -3,6 +3,8 @@ import random
 import pandas as pd
 import streamlit as st
 from playwright.sync_api import sync_playwright
+import os
+os.system("playwright install chromium")
 
 st.set_page_config(page_title="Google Maps Status & Shop Checker", page_icon="📍", layout="wide")
 st.title("📍 Google Maps Status & Shop Checker")
