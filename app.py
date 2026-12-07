@@ -1,8 +1,11 @@
+import io
 import os
 import time
 import random
 import pandas as pd
 import streamlit as st
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.datavalidation import DataValidation
 from playwright.sync_api import sync_playwright
 
 os.system("playwright install chromium")
@@ -19,14 +22,14 @@ DEFAULT_SHOP_KEYWORDS = [
     "jewelry", "jeweler", "cosmetics", "electronics", "clothing", "shoe"
 ]
 
-LOST_REASON_OPTIONS = [
-    "",
+LOST_REASON_CHOICES = [
     "Closed Down",
     "Duplicate",
     "Invalid Data",
     "Wrong Target Group",
     "Need to Convert in sf"
 ]
+LOST_REASON_OPTIONS = [""] + LOST_REASON_CHOICES
 
 with st.sidebar:
     st.header("⚙️ Shop Classification Settings")
@@ -157,12 +160,35 @@ if st.button("Check Status & Shop Type", type="primary", disabled=len(records_to
 
         browser.close()
 
-    # Store finished results in session_state so edits persist across reruns
     st.session_state["checked_df"] = pd.DataFrame(results)
     table_placeholder.empty()
     status_text.success("Completed checking all links! You can review or edit 'Lost Reason' and 'Duplicate id' below before downloading.")
 
-# Display interactive editor & download button whenever results are available
+
+def build_excel_with_picklist(df: pd.DataFrame) -> bytes:
+    """Exports DataFrame to .xlsx with an embedded dropdown picklist on the 'Lost Reason' column."""
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        df.to_excel(writer, index=False, sheet_name="Results")
+        ws = writer.sheets["Results"]
+
+        if "Lost Reason" in df.columns and len(df) > 0:
+            col_idx = df.columns.get_loc("Lost Reason") + 1
+            col_letter = get_column_letter(col_idx)
+
+            formula_list = '"' + ",".join(LOST_REASON_CHOICES) + '"'
+            dv = DataValidation(type="list", formula1=formula_list, allow_blank=True)
+            dv.error = "Please select a valid Lost Reason from the dropdown list."
+            dv.errorTitle = "Invalid Lost Reason"
+            ws.add_data_validation(dv)
+
+            # Apply dropdown picklist to all data rows (plus 50 extra rows for future manual entries)
+            dv.add(f"{col_letter}2:{col_letter}{len(df) + 51}")
+
+    return output.getvalue()
+
+
+# Display interactive editor & download buttons whenever results are available
 if "checked_df" in st.session_state and not st.session_state["checked_df"].empty:
     st.subheader("📋 Review & Edit Results")
     st.caption("Click any cell under **Lost Reason** to choose from the picklist, or type into **Duplicate id** before exporting.")
@@ -185,10 +211,21 @@ if "checked_df" in st.session_state and not st.session_state["checked_df"].empty
         },
     )
 
-    csv_buffer = edited_df.to_csv(index=False).encode("utf-8-sig")
-    st.download_button(
-        label="📥 Download Results as CSV (for Google Sheets)",
-        data=csv_buffer,
-        file_name="gmaps_shop_and_status.csv",
-        mime="text/csv",
-    )
+    col1, col2 = st.columns(2)
+    with col1:
+        excel_buffer = build_excel_with_picklist(edited_df)
+        st.download_button(
+            label="📥 Download Excel with Picklist (.xlsx) — Recommended",
+            data=excel_buffer,
+            file_name="gmaps_shop_and_status.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            type="primary",
+        )
+    with col2:
+        csv_buffer = edited_df.to_csv(index=False).encode("utf-8-sig")
+        st.download_button(
+            label="📄 Download Plain CSV (.csv)",
+            data=csv_buffer,
+            file_name="gmaps_shop_and_status.csv",
+            mime="text/csv",
+        )
